@@ -40,9 +40,9 @@ stop_event = threading.Event()
 
 def run_sensors(stop_event):
     while not stop_event.is_set():
-        vitals = get_vitals()
-        diag = poll_diagnostics()
         try:
+            vitals = get_vitals()
+            diag = poll_diagnostics()
             if vitals is not None and diag is not None:
                 merged_data = {}
                 merged_data.update(vitals)
@@ -62,7 +62,7 @@ def run_benchmark():
     start_time = time.perf_counter()  # Record start time
 
     bg_thread.start()  # Starting thread
-
+    llm_results=None
     try:
         llm_results = run_workload(duration=60)  # Running workload with duration arg
     except Exception as e:
