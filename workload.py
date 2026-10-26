@@ -107,7 +107,7 @@ def summarize(results,total_time):
     return summary
 
 
-def run_workload(duration):
+def run_workload(duration=60):
     check_ready()
 
     results=[]
