@@ -18,3 +18,6 @@ def poll_diagnostics():
         'avg_clock_mhz':vitals['avg_clock_mhz'],
         'core_clocks_mhz':','.join(str(i) for i in vitals['core_freqs_mhz'])
     }
+
+if __name__=='__main__':
+    print(poll_diagnostics())
