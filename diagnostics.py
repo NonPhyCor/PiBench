@@ -9,7 +9,7 @@ def poll_diagnostics():
         'throttled_now':throttle['is_throttled_now'],
         'throttle_reasons':'; '.join(throttle['active_issues']) or 'Nominal',
         'historical_flags':'; '.join(throttle['historical_issues']) or 'None',
-        'throttle_raw_hex':str(throttle.get('raw_hex', '0x0')),
+        'throttle_raw_hex':str(throttle.get('hex', 0)),
         'ram_used_mb':vitals['ram_used_mb'],
         'ram_percent':vitals['ram_percent'],
         'swap_used_mb':vitals['swap_used_mb'],
