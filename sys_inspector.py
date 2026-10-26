@@ -20,3 +20,6 @@ def get_system_vitals():
         "core_freqs_mhz":percore,#List[Float]:Current clock for each of the 4 cores
         "avg_clock_mhz":sum(percore)/len(percore) if percore else 0.0#float:Average frequency across all active cores (convenient for single-line charts)
     }
+
+if __name__=='__main__':
+    print(get_system_vitals())

@@ -38,3 +38,6 @@ def get_throttled_status():
             "active_issues":[],
             "historical_issues":[]
         }
+
+if __name__=='__main__':
+    print(get_throttled_status())
