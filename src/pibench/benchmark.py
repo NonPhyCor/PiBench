@@ -23,7 +23,7 @@ except ImportError:
         return {'status': 'completed'}
 
 try:
-    from diagnostics import poll_diagnostics
+    from diagnostics import poll_diagnostics,prime_psutil
 except ImportError:
     print("Module diagnostics not found!, using mock for testing")
     def poll_diagnostics() -> Dict[str, Any]:
@@ -31,6 +31,8 @@ except ImportError:
             'temperature': 25.0,
             'cpu_load': 10.5
         }
+    def prime_psutil() -> None:
+        pass
 
 vitals_log = [] #list to keep logs
 log_lock = threading.Lock()
@@ -57,6 +59,8 @@ def run_sensors(stop_event):
 #Main thread function
 
 def run_benchmark():
+    prime_psutil()
+
     bg_thread = threading.Thread(target=run_sensors, args=(stop_event,), name="Sensors")
 
     start_time = time.perf_counter()  # Record start time
