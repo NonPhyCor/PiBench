@@ -1,0 +1,116 @@
+{
+  "models": [
+    {
+      "backend": "tflite",
+      "model": "models/mobilenet_v2_fp32.tflite",
+      "model_name": "mobilenet_v2_fp32",
+      "precision": "FP32",
+      "category": "compact_cnn",
+      "source": "Keras MobileNetV2 -> TFLiteConverter; INT8 needs a representative dataset"
+    },
+    {
+      "backend": "tflite",
+      "model": "models/mobilenet_v2_int8.tflite",
+      "model_name": "mobilenet_v2_int8",
+      "precision": "INT8",
+      "category": "compact_cnn",
+      "source": "Keras MobileNetV2 -> TFLiteConverter; INT8 needs a representative dataset"
+    },
+    {
+      "backend": "tflite",
+      "model": "models/efficientnet_lite0_fp32.tflite",
+      "model_name": "efficientnet_lite0_fp32",
+      "precision": "FP32",
+      "category": "compound_cnn",
+      "source": "EfficientNet-Lite0 from tensorflow/tpu repo; INT8 variant from the same repo or converter"
+    },
+    {
+      "backend": "tflite",
+      "model": "models/efficientnet_lite0_int8.tflite",
+      "model_name": "efficientnet_lite0_int8",
+      "precision": "INT8",
+      "category": "compound_cnn",
+      "source": "EfficientNet-Lite0 from tensorflow/tpu repo; INT8 variant from the same repo or converter"
+    },
+    {
+      "backend": "tflite",
+      "model": "models/resnet50_fp32.tflite",
+      "model_name": "resnet50_fp32",
+      "precision": "FP32",
+      "category": "heavy_legacy_cnn",
+      "source": "Keras ResNet50 -> TFLiteConverter; INT8 needs a representative dataset"
+    },
+    {
+      "backend": "tflite",
+      "model": "models/resnet50_int8.tflite",
+      "model_name": "resnet50_int8",
+      "precision": "INT8",
+      "category": "heavy_legacy_cnn",
+      "source": "Keras ResNet50 -> TFLiteConverter; INT8 needs a representative dataset"
+    },
+    {
+      "backend": "tflite",
+      "model": "models/yolov8n_fp32.tflite",
+      "model_name": "yolov8n_fp32",
+      "precision": "FP32",
+      "category": "detector",
+      "source": "yolo export model=yolov8n.pt format=tflite imgsz=640 (add int8=True data=coco8.yaml for INT8)"
+    },
+    {
+      "backend": "tflite",
+      "model": "models/yolov8n_int8.tflite",
+      "model_name": "yolov8n_int8",
+      "precision": "INT8",
+      "category": "detector",
+      "source": "yolo export model=yolov8n.pt format=tflite imgsz=640 (add int8=True data=coco8.yaml for INT8)"
+    },
+    {
+      "backend": "tflite",
+      "model": "models/yamnet_fp32.tflite",
+      "model_name": "yamnet_fp32",
+      "precision": "FP32",
+      "category": "audio_transformer",
+      "source": "YAMNet TFLite from Kaggle Models; INT8 via converter (check it converts cleanly)"
+    },
+    {
+      "backend": "tflite",
+      "model": "models/yamnet_int8.tflite",
+      "model_name": "yamnet_int8",
+      "precision": "INT8",
+      "category": "audio_transformer",
+      "source": "YAMNet TFLite from Kaggle Models; INT8 via converter (check it converts cleanly)"
+    },
+    {
+      "backend": "ollama",
+      "model": "qwen2.5:0.5b-instruct-q8_0",
+      "model_name": "qwen2.5_0.5b_q8_0",
+      "precision": "Q8_0",
+      "category": "slm",
+      "source": "ollama pull qwen2.5:0.5b-instruct-q8_0"
+    },
+    {
+      "backend": "ollama",
+      "model": "qwen2.5:0.5b-instruct-q4_K_M",
+      "model_name": "qwen2.5_0.5b_q4km",
+      "precision": "Q4_K_M",
+      "category": "slm",
+      "source": "ollama pull qwen2.5:0.5b-instruct-q4_K_M"
+    },
+    {
+      "backend": "ollama",
+      "model": "llama3.2:1b-instruct-q8_0",
+      "model_name": "llama3.2_1b_q8_0",
+      "precision": "Q8_0",
+      "category": "slm",
+      "source": "ollama pull llama3.2:1b-instruct-q8_0"
+    },
+    {
+      "backend": "ollama",
+      "model": "llama3.2:1b-instruct-q4_K_M",
+      "model_name": "llama3.2_1b_q4km",
+      "precision": "Q4_K_M",
+      "category": "slm",
+      "source": "ollama pull llama3.2:1b-instruct-q4_K_M"
+    }
+  ]
+}
