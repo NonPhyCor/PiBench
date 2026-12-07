@@ -9,7 +9,7 @@ from typing import Any, Dict, List
 
 # Fallback to mock implementations if real files are missing
 try:
-    from person1 import get_vitals, close_sensors
+    from hardware.person1 import init_sensors, get_vitals, close_sensors
 except ImportError:
     print("Modules person1 not found!, using mock for testing")
     def get_vitals() -> Dict[str, Any]:
@@ -22,7 +22,7 @@ except ImportError:
         pass
 
 try:
-    from workload import BaseWorkload, build_workload
+    from workloads import BaseWorkload, build_workload
 except ImportError:
     print("Module workload not found!, using mock for testing")
     class BaseWorkload:
@@ -306,24 +306,26 @@ def main():
         "category": args.category,
         "threads": args.threads
     }
+    init_sensors()
+    try:
+        for i in range(1, args.runs + 1):
+            print(f"\n--- Running {clean_name} run {i} of {args.runs} ---")
+            workload = build_workload(args.backend, args.model, args.threads)
+            folder_name = f"{args.tag}_{clean_name}_{args.precision}_t{args.threads}_run{i}"
+            out_path = Path(os.path.join(args.output_root, folder_name))
 
-    for i in range(1, args.runs + 1):
-        print(f"\n--- Running {clean_name} run {i} of {args.runs} ---")
-        workload = build_workload(args.backend, args.model, args.threads)
-        folder_name = f"{args.tag}_{clean_name}_{args.precision}_t{args.threads}_run{i}"
-        out_path = Path(os.path.join(args.output_root, folder_name))
-
-        run_single_benchmark(
-            workload=workload,
-            duration_s=args.duration,
-            sample_interval_s=args.sample_interval,
-            output_dir=out_path,
-            repeat_idx=i,
-            tag=args.tag,
-            cooldown_temp=args.cooldown_temp,
-            run_info=run_info
-        )
-
+            run_single_benchmark(
+                workload=workload,
+                duration_s=args.duration,
+                sample_interval_s=args.sample_interval,
+                output_dir=out_path,
+                repeat_idx=i,
+                tag=args.tag,
+                cooldown_temp=args.cooldown_temp,
+                run_info=run_info
+            )
+    finally:
+            close_sensors()
 
 if __name__ == "__main__":
     main()
