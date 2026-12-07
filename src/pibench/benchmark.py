@@ -1,29 +1,48 @@
 import threading
 import time
 import csv
+import json
+import argparse
+import os
+from pathlib import Path
 from typing import Any, Dict, List
 
 # Fallback to mock implementations if real files are missing
 try:
-    from person1 import get_vitals
+    from person1 import get_vitals, close_sensors
 except ImportError:
     print("Modules person1 not found!, using mock for testing")
     def get_vitals() -> Dict[str, Any]:
         return {
             'timestamp': time.perf_counter(),
-            'watts': 5.0  # Simulates this power reading
+            'power_w': 5.0,  # Simulates this power reading
+            'temperature_c': 40.0
         }
+    def close_sensors():
+        pass
 
 try:
-    from workload import run_workload
+    from workload import BaseWorkload, build_workload
 except ImportError:
     print("Module workload not found!, using mock for testing")
-    def run_workload(duration=1):
-        time.sleep(duration)
-        return {'status': 'completed'}
+    class BaseWorkload:
+        def __init__(self, backend="idle", model=None, threads=4):
+            self.backend = backend
+            self.model = model
+            self.threads = threads
+        def prepare(self):
+            pass
+        def run(self, duration=1):
+            time.sleep(duration)
+            return {'status': 'completed'}
+        def cleanup(self):
+            pass
+
+    def build_workload(backend, model, threads):
+        return BaseWorkload(backend, model, threads)
 
 try:
-    from diagnostics import poll_diagnostics,prime_psutil
+    from diagnostics import poll_diagnostics, prime_inspector
 except ImportError:
     print("Module diagnostics not found!, using mock for testing")
     def poll_diagnostics() -> Dict[str, Any]:
@@ -31,89 +50,280 @@ except ImportError:
             'temperature': 25.0,
             'cpu_load': 10.5
         }
-    def prime_psutil() -> None:
+    def prime_inspector() -> None:
         pass
 
-vitals_log = [] #list to keep logs
-log_lock = threading.Lock()
-stop_event = threading.Event()
 
-# Function to run Person1
+# read cpu speed mode from system file
+def read_cpu_governor() -> str:
+    path = "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"
+    try:
+        f = open(path, "r")
+        gov = f.read().strip()
+        f.close()
+        return gov
+    except Exception:
+        return "unknown"
 
-def run_sensors(stop_event):
+
+# loop until temp goes down or time runs out
+def wait_for_cooldown(target_temp_c: float, timeout_s: float = 300.0, poll_interval_s: float = 2.0) -> float:
+    start = time.perf_counter()
+    data = get_vitals()
+    temp = data.get('temperature_c', 0.0)
+
+    while temp > target_temp_c:
+        now = time.perf_counter()
+        if (now - start) >= timeout_s:
+            print("Cooldown timed out, starting anyway")
+            break
+        print(f"Waiting for cooldown... temp is {temp}C, target is {target_temp_c}C")
+        time.sleep(poll_interval_s)
+        data = get_vitals()
+        temp = data.get('temperature_c', 0.0)
+
+    return float(temp)
+
+
+# calculate energy using trapezoid rule from samples
+def compute_trapezoidal_energy(samples: list[dict]) -> float:
+    if len(samples) < 2:
+        return 0.0
+
+    energy = 0.0
+    for i in range(len(samples) - 1):
+        p1 = samples[i].get('power_w', 0.0)
+        p2 = samples[i + 1].get('power_w', 0.0)
+        t1 = samples[i].get('timestamp', 0.0)
+        t2 = samples[i + 1].get('timestamp', 0.0)
+
+        dt = t2 - t1
+        if dt > 0:
+            area = ((p1 + p2) / 2.0) * dt
+            energy = energy + area
+
+    return energy
+
+
+# thread function to collect sensor values
+def run_sensors(stop_event, vitals_log, log_lock, t_start_mono, sample_interval_s, err_list):
     while not stop_event.is_set():
         try:
             vitals = get_vitals()
             diag = poll_diagnostics()
             if vitals is not None and diag is not None:
+                now = time.perf_counter()
                 merged_data = {}
                 merged_data.update(vitals)
                 merged_data.update(diag)
+                if 'timestamp' not in merged_data:
+                    merged_data['timestamp'] = now
+                merged_data['elapsed_s'] = now - t_start_mono
+
                 with log_lock:
                     vitals_log.append(merged_data) #using lock to prevent race conditions
         except Exception as e:
-            pass
+            err_list[0] = err_list[0] + 1
+            print(f"Warning: sensor error happened: {e}")
 
-        time.sleep(0.1) #sleep for 100ms
+        time.sleep(sample_interval_s)
 
-#Main thread function
 
-def run_benchmark():
-    prime_psutil()
+# run one test and save csv and json
+def run_single_benchmark(
+    workload: BaseWorkload,
+    duration_s: float,
+    sample_interval_s: float,
+    output_dir: Path,
+    repeat_idx: int,
+    tag: str,
+    cooldown_temp: float,
+    run_info: dict = None
+) -> dict:
+    if run_info is None:
+        run_info = {}
 
-    bg_thread = threading.Thread(target=run_sensors, args=(stop_event,), name="Sensors")
+    # 1. local variables for this run only
+    vitals_log = [] #list to keep logs
+    log_lock = threading.Lock()
+    stop_event = threading.Event()
+    error_count = [0] #put in list so thread can change it
 
-    start_time = time.perf_counter()  # Record start time
+    # 2. cooldown check
+    backend_name = run_info.get("backend", "unknown")
+    curr_vitals = get_vitals()
+    curr_temp = curr_vitals.get('temperature_c', 0.0)
 
-    bg_thread.start()  # Starting thread
-    llm_results=None
+    if backend_name == "idle" and curr_temp <= cooldown_temp:
+        start_temp = float(curr_temp)
+    else:
+        start_temp = wait_for_cooldown(cooldown_temp)
+
+    # 3. prime diagnostics
+    prime_inspector()
+
+    # 4. setup model before timing starts
+    workload.prepare()
+
+    # 5. record start times
+    t_start_epoch = time.time()
+    t_start_mono = time.perf_counter()
+
+    # 6. start background thread
+    bg_thread = threading.Thread(
+        target=run_sensors,
+        args=(stop_event, vitals_log, log_lock, t_start_mono, sample_interval_s, error_count),
+        name="Sensors"
+    )
+    bg_thread.start()
+
+    # 7. run workload and always stop thread after
+    stats = {}
     try:
-        llm_results = run_workload(duration=60)  # Running workload with duration arg
+        stats = workload.run(duration_s)
     except Exception as e:
         print(f"Workload failed: {e}")
-        stop_event.set()  # Signal thread to stop on error
+    finally:
+        stop_event.set()
+        bg_thread.join()
+        workload.cleanup()
 
-    stop_event.set()  # Stop event for race conditions
-    bg_thread.join()  # Wait for sensor thread to finish
+    end_time = time.perf_counter()
+    total_duration = end_time - t_start_mono
 
-    end_time = time.perf_counter()  # Record end time
+    # 8. do math and write output files
+    os.makedirs(str(output_dir), exist_ok=True)
 
-    total_duration = end_time - start_time
+    total_energy = compute_trapezoidal_energy(vitals_log)
 
-    # Calculate average watts
-    if vitals_log:
-        avg_watts = sum(item['watts'] for item in vitals_log) / len(vitals_log)
+    if len(vitals_log) > 0:
+        watts_sum = 0.0
+        max_temp = 0.0
+        for item in vitals_log:
+            watts_sum = watts_sum + item.get('power_w', 0.0)
+            t_val = item.get('temperature_c', 0.0)
+            if t_val > max_temp:
+                max_temp = t_val
+        avg_watts = watts_sum / len(vitals_log)
     else:
-        avg_watts = 0
+        avg_watts = 0.0
+        max_temp = start_temp
 
-    total_energy = avg_watts * total_duration  # Total energy consumption
-
-    # Prepare CSV data - include ALL keys from merged vitals_log
+    # write telemetry.csv
     csv_data = []
-    fieldnames = list(vitals_log[0].keys()) if vitals_log else ['timestamp', 'watts']
+    if len(vitals_log) > 0:
+        fieldnames = list(vitals_log[0].keys())
+    else:
+        fieldnames = ['timestamp', 'elapsed_s', 'power_w', 'temperature_c']
 
     for item in vitals_log:
-        csv_row = {k: item.get(k) for k in fieldnames}
+        csv_row = {}
+        for k in fieldnames:
+            csv_row[k] = item.get(k)
         csv_data.append(csv_row)
 
-    # Write to CSV file and handle exception if unable to write
+    csv_file_path = os.path.join(str(output_dir), "telemetry.csv")
     try:
-        with open('results.csv', 'w', newline='') as csvfile:
+        with open(csv_file_path, 'w', newline='') as csvfile:
             writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
             writer.writeheader()
             writer.writerows(csv_data)
     except IOError as e:
         print(f"Failed to write CSV: {e}")
 
-    # Print benchmark results
-    print(f"Benchmark Complete!")
+    # write summary.json
+    telemetry_summary = {
+        "schema_version": "contract_d_v1",
+        "tag": tag,
+        "repeat_idx": repeat_idx,
+        "backend": backend_name,
+        "model": run_info.get("model", ""),
+        "model_name": run_info.get("model_name", backend_name),
+        "precision": run_info.get("precision", "NA"),
+        "category": run_info.get("category", "baseline"),
+        "threads": run_info.get("threads", 4),
+        "cpu_governor": read_cpu_governor(),
+        "t_start_epoch": t_start_epoch,
+        "target_duration_s": duration_s,
+        "actual_duration_s": round(total_duration, 4),
+        "sample_interval_s": sample_interval_s,
+        "sample_count": len(vitals_log),
+        "sensor_error_count": error_count[0],
+        "start_temp_c": round(start_temp, 2),
+        "max_temp_c": round(max_temp, 2),
+        "avg_power_w": round(avg_watts, 4),
+        "total_energy_j": round(total_energy, 4),
+        "workload_stats": stats
+    }
+
+    json_file_path = os.path.join(str(output_dir), "summary.json")
+    try:
+        with open(json_file_path, 'w') as jf:
+            json.dump(telemetry_summary, jf, indent=2)
+    except IOError as e:
+        print(f"Failed to write JSON: {e}")
+
+    print(f"Benchmark Complete! Run {repeat_idx}")
     print(f"Total Duration: {total_duration:.2f} seconds")
     print(f"Average Watts: {avg_watts:.2f}")
-    print(f"Total Energy: {total_energy:.2f} Watt-seconds")
+    print(f"Total Energy: {total_energy:.2f} Joules")
     print(f"Samples Collected: {len(vitals_log)}")
-    if llm_results:
-        print(llm_results)
+
+    return telemetry_summary
+
+
+#Main thread function
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--backend", choices=["idle", "tflite", "ollama"], required=True)
+    parser.add_argument("--model", type=str, default=None)
+    parser.add_argument("--model-name", type=str, default=None)
+    parser.add_argument("--precision", type=str, default="NA")
+    parser.add_argument("--category", type=str, default="baseline")
+    parser.add_argument("--duration", type=float, default=120.0)
+    parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--sample-interval", type=float, default=0.1)
+    parser.add_argument("--cooldown-temp", type=float, default=48.0)
+    parser.add_argument("--tag", type=str, default="active_cooler")
+    parser.add_argument("--output-root", type=str, default="results")
+    args = parser.parse_args()
+
+    # pick a folder name for the model
+    if args.model_name is not None:
+        clean_name = args.model_name
+    elif args.model is not None:
+        base = os.path.basename(args.model)
+        clean_name = os.path.splitext(base)[0].replace(":", "_")
+    else:
+        clean_name = args.backend
+
+    run_info = {
+        "backend": args.backend,
+        "model": args.model if args.model else "",
+        "model_name": clean_name,
+        "precision": args.precision,
+        "category": args.category,
+        "threads": args.threads
+    }
+
+    for i in range(1, args.runs + 1):
+        print(f"\n--- Running {clean_name} run {i} of {args.runs} ---")
+        workload = build_workload(args.backend, args.model, args.threads)
+        folder_name = f"{args.tag}_{clean_name}_{args.precision}_t{args.threads}_run{i}"
+        out_path = Path(os.path.join(args.output_root, folder_name))
+
+        run_single_benchmark(
+            workload=workload,
+            duration_s=args.duration,
+            sample_interval_s=args.sample_interval,
+            output_dir=out_path,
+            repeat_idx=i,
+            tag=args.tag,
+            cooldown_temp=args.cooldown_temp,
+            run_info=run_info
+        )
 
 
 if __name__ == "__main__":
-    run_benchmark()
+    main()
