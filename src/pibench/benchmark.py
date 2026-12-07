@@ -24,22 +24,38 @@ except ImportError:
 try:
     from workloads import BaseWorkload, build_workload
 except ImportError:
-    print("Module workload not found!, using mock for testing")
-    class BaseWorkload:
-        def __init__(self, backend="idle", model=None, threads=4):
-            self.backend = backend
-            self.model = model
-            self.threads = threads
-        def prepare(self):
-            pass
-        def run(self, duration=1):
-            time.sleep(duration)
-            return {'status': 'completed'}
-        def cleanup(self):
-            pass
+    try:
+        # try importing individual runners from workloads folder
+        from workloads.base import BaseWorkload
+        from workloads.idle_runner import IdleWorkload
+        from workloads.tflite_runner import TFLiteWorkload
+        from workloads.ollama_runner import OllamaWorkload
 
-    def build_workload(backend, model, threads):
-        return BaseWorkload(backend, model, threads)
+        def build_workload(backend, model, threads):
+            if backend == "idle":
+                return IdleWorkload()
+            elif backend == "tflite":
+                return TFLiteWorkload(model, threads=threads)
+            elif backend == "ollama":
+                return OllamaWorkload(model, threads=threads)
+            raise ValueError(f"Unknown backend: {backend}")
+    except ImportError:
+        print("Module workloads not found!, using mock for testing")
+        class BaseWorkload:
+            def __init__(self, backend="idle", model=None, threads=4):
+                self.backend = backend
+                self.model = model
+                self.threads = threads
+            def prepare(self):
+                pass
+            def run(self, duration=1):
+                time.sleep(duration)
+                return {'status': 'completed'}
+            def cleanup(self):
+                pass
+
+        def build_workload(backend, model, threads):
+            return BaseWorkload(backend, model, threads)
 
 try:
     from diagnostics import poll_diagnostics, prime_inspector
