@@ -3,3 +3,4 @@ __pycache__/
 *$py.class
 .venv/
 src/pibench/results.csv
+extra.txt

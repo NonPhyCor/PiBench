@@ -59,7 +59,7 @@ except ImportError:
         return BaseWorkload(backend, model, threads)
 
 try:
-    from diagnostics import poll_diagnostics, prime_psutil
+    from diagnostics import poll_diagnostics, prime_diagnostics
 except ImportError:
     print("Module diagnostics not found!, using mock for testing")
     def poll_diagnostics() -> Dict[str, Any]:
@@ -67,7 +67,7 @@ except ImportError:
             'temperature': 25.0,
             'cpu_load': 10.5
         }
-    def prime_psutil() -> None:
+    def prime_diagnostics() -> None:
         pass
 
 
@@ -193,7 +193,7 @@ def run_single_benchmark(
         start_temp = wait_for_cooldown(cooldown_temp)
 
     # 3. prime diagnostics
-    prime_psutil()
+    prime_diagnostics()
 
     # 4. setup model before timing starts
     workload.prepare()

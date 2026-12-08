@@ -1,5 +1,12 @@
 import psutil
 UNIT_MB=1024*1024
+
+
+def prime_inspector() -> None:
+    """Prime psutil CPU percentage baseline so the first sample is non-zero."""
+    psutil.cpu_percent(interval=None)
+
+
 def get_system_vitals():
     mem=psutil.virtual_memory()
     swap=psutil.swap_memory()

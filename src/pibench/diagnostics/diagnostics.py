@@ -1,9 +1,9 @@
 try:
-    from .throttling import get_throttled_status
-    from .sys_inspector import get_system_vitals
+    from .throttling import get_throttled_status, reset_throttle_cache
+    from .sys_inspector import get_system_vitals, prime_inspector
 except ImportError:
-    from throttling import get_throttled_status
-    from sys_inspector import get_system_vitals
+    from throttling import get_throttled_status, reset_throttle_cache
+    from sys_inspector import get_system_vitals, prime_inspector
 import psutil
 
 def poll_diagnostics():
@@ -25,8 +25,13 @@ def poll_diagnostics():
     }
 
 #Priming required to set baseline for cpu, so first row in csv doesnt show 0
-def prime_psutil():
-    psutil.cpu_percent(interval=None)
+def prime_diagnostics() -> None:
+    """Prime psutil CPU baseline and reset cached throttling status."""
+    prime_inspector()
+    reset_throttle_cache()
+
+
+prime_psutil = prime_diagnostics
 
 if __name__=='__main__':
     print(poll_diagnostics())
