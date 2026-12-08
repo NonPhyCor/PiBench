@@ -9,39 +9,22 @@ from typing import Any, Dict, List
 
 # Fallback to mock implementations if real files are missing
 try:
-    from hardware.person1 import get_vitals, init_sensors, close_sensors
+    from person1 import get_vitals, close_sensors
 except ImportError:
-    try:
-        from person1 import get_vitals, init_sensors, close_sensors
-    except ImportError:
-        print("Modules person1 not found!, using mock for testing")
-        def init_sensors(i2c_dev: str = "/dev/i2c-1", addr: int = 0x40, shunt_ohms: float = 0.1) -> bool:
-            return True
-        def get_vitals() -> Dict[str, Any]:
-            return {
-                'timestamp': time.perf_counter(),
-                'temperature_c': 40.0,
-                'voltage_v': 5.0,
-                'current_ma': 1000.0,
-                'power_w': 5.0,  # Simulates this power reading
-                'sensor_ok': True
-            }
-        def close_sensors() -> None:
-            pass
+    print("Modules person1 not found!, using mock for testing")
+    def get_vitals() -> Dict[str, Any]:
+        return {
+            'timestamp': time.perf_counter(),
+            'power_w': 5.0,  # Simulates this power reading
+            'temperature_c': 40.0
+        }
+    def close_sensors():
+        pass
 
 try:
-    from workloads import BaseWorkload, create_workload
-
-    # wrapper to call teammate create_workload function
-    def build_workload(backend, model, threads):
-        if backend == "idle":
-            return create_workload("idle")
-        try:
-            return create_workload(backend, model_path=model, num_threads=threads)
-        except TypeError:
-            return create_workload(backend, model=model, num_threads=threads)
+    from workload import BaseWorkload, build_workload
 except ImportError:
-    print("Module workloads not found!, using mock for testing")
+    print("Module workload not found!, using mock for testing")
     class BaseWorkload:
         def __init__(self, backend="idle", model=None, threads=4):
             self.backend = backend
@@ -59,7 +42,7 @@ except ImportError:
         return BaseWorkload(backend, model, threads)
 
 try:
-    from diagnostics import poll_diagnostics, prime_psutil
+    from diagnostics import poll_diagnostics, prime_inspector
 except ImportError:
     print("Module diagnostics not found!, using mock for testing")
     def poll_diagnostics() -> Dict[str, Any]:
@@ -67,21 +50,8 @@ except ImportError:
             'temperature': 25.0,
             'cpu_load': 10.5
         }
-    def prime_psutil() -> None:
+    def prime_inspector() -> None:
         pass
-
-
-# track if i2c sensor was opened already
-sensors_ready = False
-
-
-def start_hardware_sensors():
-    global sensors_ready
-    if not sensors_ready:
-        ok = init_sensors()
-        if not ok:
-            print("Warning: Failed to initialise INA219")
-        sensors_ready = True
 
 
 # read cpu speed mode from system file
@@ -173,9 +143,6 @@ def run_single_benchmark(
     if run_info is None:
         run_info = {}
 
-    # make sure i2c sensors are initialized before reading
-    start_hardware_sensors()
-
     # 1. local variables for this run only
     vitals_log = [] #list to keep logs
     log_lock = threading.Lock()
@@ -193,7 +160,7 @@ def run_single_benchmark(
         start_temp = wait_for_cooldown(cooldown_temp)
 
     # 3. prime diagnostics
-    prime_psutil()
+    prime_inspector()
 
     # 4. setup model before timing starts
     workload.prepare()
@@ -340,26 +307,22 @@ def main():
         "threads": args.threads
     }
 
-    start_hardware_sensors()
-    try:
-        for i in range(1, args.runs + 1):
-            print(f"\n--- Running {clean_name} run {i} of {args.runs} ---")
-            workload = build_workload(args.backend, args.model, args.threads)
-            folder_name = f"{args.tag}_{clean_name}_{args.precision}_t{args.threads}_run{i}"
-            out_path = Path(os.path.join(args.output_root, folder_name))
+    for i in range(1, args.runs + 1):
+        print(f"\n--- Running {clean_name} run {i} of {args.runs} ---")
+        workload = build_workload(args.backend, args.model, args.threads)
+        folder_name = f"{args.tag}_{clean_name}_{args.precision}_t{args.threads}_run{i}"
+        out_path = Path(os.path.join(args.output_root, folder_name))
 
-            run_single_benchmark(
-                workload=workload,
-                duration_s=args.duration,
-                sample_interval_s=args.sample_interval,
-                output_dir=out_path,
-                repeat_idx=i,
-                tag=args.tag,
-                cooldown_temp=args.cooldown_temp,
-                run_info=run_info
-            )
-    finally:
-        close_sensors()
+        run_single_benchmark(
+            workload=workload,
+            duration_s=args.duration,
+            sample_interval_s=args.sample_interval,
+            output_dir=out_path,
+            repeat_idx=i,
+            tag=args.tag,
+            cooldown_temp=args.cooldown_temp,
+            run_info=run_info
+        )
 
 
 if __name__ == "__main__":
