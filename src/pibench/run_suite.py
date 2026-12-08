@@ -1,6 +1,7 @@
 import json
 import argparse
 import os
+import time
 from pathlib import Path
 from benchmark import build_workload, run_single_benchmark, close_sensors
 
@@ -57,29 +58,39 @@ def main():
         tag_list = [args.tag]
 
     try:
-        # 1. run 60s idle baseline first
-        print("=== Starting 60s Idle Baseline ===")
-        idle_w = build_workload("idle", None, 4)
-        idle_info = {
-            "backend": "idle",
-            "model": "",
-            "model_name": "idle_baseline",
-            "precision": "NA",
-            "category": "baseline",
-            "threads": 4
-        }
-        idle_out = Path(os.path.join(args.output_root, f"{args.tag}_idle_baseline_run1"))
+        # 1. run 60s idle baseline for each cooling tag in tag_list
+        for idle_tag in tag_list:
+            print(f"=== Starting 60s Idle Baseline ({idle_tag}) ===")
+            idle_w = build_workload(
+                "idle",
+                None,
+                4,
+                model_name="idle_baseline",
+                precision="NA",
+                category="baseline",
+            )
+            idle_info = {
+                "backend": "idle",
+                "model": "",
+                "model_name": "idle_baseline",
+                "precision": "NA",
+                "category": "baseline",
+                "threads": 4
+            }
+            ts_str = time.strftime("%Y%m%d_%H%M%S")
+            idle_folder = f"{ts_str}_idle_idle_baseline_NA_t4_run1"
+            idle_out = Path(os.path.join(args.output_root, idle_folder))
 
-        run_single_benchmark(
-            workload=idle_w,
-            duration_s=60.0,
-            sample_interval_s=args.sample_interval,
-            output_dir=idle_out,
-            repeat_idx=1,
-            tag=args.tag,
-            cooldown_temp=args.cooldown_temp,
-            run_info=idle_info
-        )
+            run_single_benchmark(
+                workload=idle_w,
+                duration_s=60.0,
+                sample_interval_s=args.sample_interval,
+                output_dir=idle_out,
+                repeat_idx=1,
+                tag=idle_tag,
+                cooldown_temp=args.cooldown_temp,
+                run_info=idle_info
+            )
 
         # 2. loop through all models and repeats
         for m in models:
@@ -101,7 +112,14 @@ def main():
 
                     for r in range(1, args.runs + 1):
                         print(f"\n=== Running {model_name} | tag={cur_tag} | threads={threads} | run {r}/{args.runs} ===")
-                        w = build_workload(backend, model_id, threads)
+                        w = build_workload(
+                            backend,
+                            model_id,
+                            threads,
+                            model_name=model_name,
+                            precision=precision,
+                            category=category,
+                        )
                         info = {
                             "backend": backend,
                             "model": model_id,
@@ -110,7 +128,8 @@ def main():
                             "category": category,
                             "threads": threads
                         }
-                        folder = f"{cur_tag}_{model_name}_{precision}_t{threads}_run{r}"
+                        ts_str = time.strftime("%Y%m%d_%H%M%S")
+                        folder = f"{ts_str}_{backend}_{model_name}_{precision}_t{threads}_run{r}"
                         out_dir = Path(os.path.join(args.output_root, folder))
 
                         run_single_benchmark(

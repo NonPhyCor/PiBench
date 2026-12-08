@@ -32,14 +32,29 @@ except ImportError:
 try:
     from workloads import BaseWorkload, create_workload
 
-    # wrapper to call teammate create_workload function
-    def build_workload(backend, model, threads):
+    # wrapper to call teammate create_workload function with all needed args
+    def build_workload(backend, model, threads, model_name=None, precision="NA", category="baseline"):
         if backend == "idle":
-            return create_workload("idle")
-        try:
-            return create_workload(backend, model_path=model, num_threads=threads)
-        except TypeError:
-            return create_workload(backend, model=model, num_threads=threads)
+            return create_workload("idle", num_threads=threads)
+        if backend == "tflite":
+            return create_workload(
+                "tflite",
+                model_path=model,
+                model_name=model_name or Path(model).stem,
+                precision=precision,
+                category=category,
+                num_threads=threads,
+            )
+        if backend == "ollama":
+            return create_workload(
+                "ollama",
+                model_name=model,
+                display_name=model_name or model,
+                precision=precision,
+                category=category,
+                num_threads=threads,
+            )
+        raise ValueError(f"Unknown backend: {backend}")
 except ImportError:
     print("Module workloads not found!, using mock for testing")
     class BaseWorkload:
@@ -54,12 +69,14 @@ except ImportError:
             return {'status': 'completed'}
         def cleanup(self):
             pass
+        def metadata(self):
+            return {"backend": self.backend, "model": self.model, "threads": self.threads}
 
-    def build_workload(backend, model, threads):
+    def build_workload(backend, model, threads, model_name=None, precision="NA", category="baseline"):
         return BaseWorkload(backend, model, threads)
 
 try:
-    from diagnostics import poll_diagnostics, prime_diagnostics
+    from diagnostics import poll_diagnostics, prime_psutil
 except ImportError:
     print("Module diagnostics not found!, using mock for testing")
     def poll_diagnostics() -> Dict[str, Any]:
@@ -67,9 +84,31 @@ except ImportError:
             'temperature': 25.0,
             'cpu_load': 10.5
         }
-    def prime_diagnostics() -> None:
+    def prime_psutil() -> None:
         pass
 
+
+# exact 18 columns required by contract d
+CSV_COLUMNS = [
+    "timestamp",
+    "elapsed_s",
+    "temperature_c",
+    "voltage_v",
+    "current_ma",
+    "power_w",
+    "sensor_ok",
+    "throttled_now",
+    "throttle_reasons",
+    "historical_flags",
+    "throttle_raw_hex",
+    "ram_used_mb",
+    "ram_percent",
+    "swap_used_mb",
+    "swap_percent",
+    "cpu_percent",
+    "avg_clock_mhz",
+    "core_clocks_mhz",
+]
 
 # track if i2c sensor was opened already
 sensors_ready = False
@@ -193,13 +232,12 @@ def run_single_benchmark(
         start_temp = wait_for_cooldown(cooldown_temp)
 
     # 3. prime diagnostics
-    prime_diagnostics()
+    prime_psutil()
 
     # 4. setup model before timing starts
     workload.prepare()
 
     # 5. record start times
-    t_start_epoch = time.time()
     t_start_mono = time.perf_counter()
 
     # 6. start background thread
@@ -210,12 +248,13 @@ def run_single_benchmark(
     )
     bg_thread.start()
 
-    # 7. run workload and always stop thread after
+    # 7. run workload, re-raise if it crashes, and always clean up in finally
     stats = {}
     try:
         stats = workload.run(duration_s)
     except Exception as e:
         print(f"Workload failed: {e}")
+        raise
     finally:
         stop_event.set()
         bg_thread.join()
@@ -231,62 +270,66 @@ def run_single_benchmark(
 
     if len(vitals_log) > 0:
         watts_sum = 0.0
+        peak_watts = 0.0
         max_temp = 0.0
         for item in vitals_log:
-            watts_sum = watts_sum + item.get('power_w', 0.0)
+            w_val = item.get('power_w', 0.0)
+            watts_sum = watts_sum + w_val
+            if w_val > peak_watts:
+                peak_watts = w_val
             t_val = item.get('temperature_c', 0.0)
             if t_val > max_temp:
                 max_temp = t_val
         avg_watts = watts_sum / len(vitals_log)
     else:
         avg_watts = 0.0
+        peak_watts = 0.0
         max_temp = start_temp
 
-    # write telemetry.csv
+    # write telemetry.csv with exact 18-column order
     csv_data = []
-    if len(vitals_log) > 0:
-        fieldnames = list(vitals_log[0].keys())
-    else:
-        fieldnames = ['timestamp', 'elapsed_s', 'power_w', 'temperature_c']
-
     for item in vitals_log:
         csv_row = {}
-        for k in fieldnames:
+        for k in CSV_COLUMNS:
             csv_row[k] = item.get(k)
         csv_data.append(csv_row)
 
     csv_file_path = os.path.join(str(output_dir), "telemetry.csv")
     try:
         with open(csv_file_path, 'w', newline='') as csvfile:
-            writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
+            writer = csv.DictWriter(csvfile, fieldnames=CSV_COLUMNS)
             writer.writeheader()
             writer.writerows(csv_data)
     except IOError as e:
         print(f"Failed to write CSV: {e}")
 
-    # write summary.json
+    # get metadata from workload if available
+    if hasattr(workload, "metadata"):
+        w_meta = workload.metadata()
+    else:
+        w_meta = run_info
+
+    # write summary.json matching contract d schema
     telemetry_summary = {
-        "schema_version": "contract_d_v1",
+        "run_id": os.path.basename(str(output_dir)),
         "tag": tag,
-        "repeat_idx": repeat_idx,
-        "backend": backend_name,
-        "model": run_info.get("model", ""),
-        "model_name": run_info.get("model_name", backend_name),
-        "precision": run_info.get("precision", "NA"),
-        "category": run_info.get("category", "baseline"),
-        "threads": run_info.get("threads", 4),
-        "cpu_governor": read_cpu_governor(),
-        "t_start_epoch": t_start_epoch,
-        "target_duration_s": duration_s,
-        "actual_duration_s": round(total_duration, 4),
-        "sample_interval_s": sample_interval_s,
-        "sample_count": len(vitals_log),
-        "sensor_error_count": error_count[0],
-        "start_temp_c": round(start_temp, 2),
-        "max_temp_c": round(max_temp, 2),
-        "avg_power_w": round(avg_watts, 4),
-        "total_energy_j": round(total_energy, 4),
-        "workload_stats": stats
+        "repeat_index": repeat_idx,
+        "host_info": {
+            "cpu_governor": read_cpu_governor(),
+            "start_temp_c": round(start_temp, 2),
+            "cooldown_target_c": float(cooldown_temp),
+        },
+        "workload_meta": w_meta,
+        "workload_stats": stats,
+        "telemetry_summary": {
+            "sample_count": len(vitals_log),
+            "sensor_errors": error_count[0],
+            "wall_duration_s": round(total_duration, 4),
+            "avg_power_w": round(avg_watts, 4),
+            "peak_power_w": round(peak_watts, 4),
+            "total_energy_j": round(total_energy, 4),
+            "peak_temp_c": round(max_temp, 2),
+        },
     }
 
     json_file_path = os.path.join(str(output_dir), "summary.json")
@@ -344,8 +387,16 @@ def main():
     try:
         for i in range(1, args.runs + 1):
             print(f"\n--- Running {clean_name} run {i} of {args.runs} ---")
-            workload = build_workload(args.backend, args.model, args.threads)
-            folder_name = f"{args.tag}_{clean_name}_{args.precision}_t{args.threads}_run{i}"
+            workload = build_workload(
+                args.backend,
+                args.model,
+                args.threads,
+                model_name=clean_name,
+                precision=args.precision,
+                category=args.category,
+            )
+            ts_str = time.strftime("%Y%m%d_%H%M%S")
+            folder_name = f"{ts_str}_{args.backend}_{clean_name}_{args.precision}_t{args.threads}_run{i}"
             out_path = Path(os.path.join(args.output_root, folder_name))
 
             run_single_benchmark(
