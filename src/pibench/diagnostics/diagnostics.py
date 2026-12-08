@@ -1,5 +1,9 @@
-from throttling import get_throttled_status
-from sys_inspector import get_system_vitals
+try:
+    from .throttling import get_throttled_status
+    from .sys_inspector import get_system_vitals
+except ImportError:
+    from throttling import get_throttled_status
+    from sys_inspector import get_system_vitals
 import psutil
 
 def poll_diagnostics():
