@@ -1,0 +1,62 @@
+{
+  "image_classifier": {
+    "task": "image classification",
+    "work_unit": "inference",
+    "input": {
+      "shapes": {"image": [1, 224, 224, 3]},
+      "seed": 42,
+      "value_rules": [
+        {"match": "*", "min": 0.0, "max": 1.0}
+      ]
+    },
+    "duration_s": 60,
+    "repeats": 3,
+    "anchor": "mobilenet_v3_large"
+  },
+  "text_encoder": {
+    "task": "text encoding (base encoder, no task head)",
+    "work_unit": "inference",
+    "input": {
+      "seq_len": 128,
+      "seed": 42,
+      "value_rules": [
+        {"match": "mask", "min": 1, "max": 1},
+        {"match": "segment", "min": 0, "max": 0},
+        {"match": "type", "min": 0, "max": 0},
+        {"match": "*", "min": 1, "max": 999}
+      ]
+    },
+    "duration_s": 60,
+    "repeats": 3,
+    "anchor": "all_minilm_l6_v2"
+  },
+  "object_detector": {
+    "task": "object detection",
+    "work_unit": "inference",
+    "input": {
+      "shapes": {"image": [1, 320, 320, 3]},
+      "seed": 42,
+      "value_rules": [
+        {"match": "*", "min": 0.0, "max": 1.0}
+      ]
+    },
+    "note": "compute depends on the input because of NMS, use sample_inputs with a real image for a fair comparison",
+    "duration_s": 60,
+    "repeats": 3,
+    "anchor": "yolo11n"
+  },
+  "llm": {
+    "task": "text generation",
+    "work_unit": "token",
+    "input": {
+      "prompt_pool": "PROMPTS in workloads/ollama_runner.py",
+      "num_predict": 128,
+      "temperature": 0.0,
+      "seed": 42,
+      "keep_alive": "10m"
+    },
+    "duration_s": 120,
+    "repeats": 3,
+    "anchor": "qwen3_0.6b"
+  }
+}

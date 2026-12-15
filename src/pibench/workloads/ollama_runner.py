@@ -21,7 +21,7 @@ PROMPTS=(
 
 
 class OllamaWorkload(BaseWorkload):
-    def __init__(self,model_name,precision,prompts=PROMPTS,num_predict=128,num_thread=4,temperature=0.0,seed=42,base_url="http://127.0.0.1:11434",category="slm",display_name=None,**kwargs):
+    def __init__(self,model_name,precision,prompts=PROMPTS,num_predict=128,num_thread=4,temperature=0.0,seed=42,base_url="http://127.0.0.1:11434",category="slm",display_name=None,think=None,**kwargs):
         super().__init__(model_name,num_thread)
         self.precision=precision
         self.prompts=prompts
@@ -34,6 +34,7 @@ class OllamaWorkload(BaseWorkload):
         self.tags_url=base_url+"/api/tags"
         self.category=category
         self.display_name=display_name or model_name
+        self.think=think
         self.model_size_mb=None
 
     def single_request(self):
@@ -51,6 +52,9 @@ class OllamaWorkload(BaseWorkload):
         }
 
         self.req_idx+=1
+
+        if self.think is not None:
+            body["think"]=self.think
 
         result={
             "ttft_ms":None,

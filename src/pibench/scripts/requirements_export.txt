@@ -1,0 +1,9 @@
+# Tested combination (x86 Linux, Python 3.12). Use a separate virtualenv.
+tensorflow-cpu==2.18.1
+tf-keras==2.18.0
+transformers==4.46.3
+numpy<2.1
+# Needed by the Hugging Face loading path (from_pt=True). Not tested here.
+torch
+# Detectors only. Install in a SEPARATE virtualenv, ultralytics pulls its own TensorFlow/onnx2tf versions.
+# ultralytics

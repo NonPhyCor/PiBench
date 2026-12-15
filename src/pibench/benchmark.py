@@ -30,7 +30,7 @@ except ImportError:
             pass
 
 try:
-    from workloads import BaseWorkload, create_workload
+    from pibench.workloads import BaseWorkload, create_workload
 
     # wrapper to call teammate create_workload function with all needed args
     def build_workload(backend, model, threads, model_name=None, precision="NA", category="baseline"):

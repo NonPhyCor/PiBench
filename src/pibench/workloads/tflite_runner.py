@@ -5,9 +5,11 @@ import numpy as np
 from ai_edge_litert.interpreter import Interpreter
 from .base import BaseWorkload
 
+GROUPS_PATH=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),"models","groups.json")
+
 
 class TFLiteWorkload(BaseWorkload):
-    def __init__(self,model_path,model_name,precision,category,num_threads=4,warmup_runs=15,seed=42,config_path=None,**kwargs):
+    def __init__(self,model_path,model_name,precision,category,num_threads=4,warmup_runs=15,seed=42,config_path=None,group=None,**kwargs):
         super().__init__(model_name,num_threads)
         self.precision=precision
         self.category=category
@@ -16,6 +18,22 @@ class TFLiteWorkload(BaseWorkload):
         self.stages=[]
         self.input_shapes=[]
         self.input_dtypes=[]
+
+        self.group=group
+        self.rules=[]
+        self.std_shape=None
+        if group:
+            with open(GROUPS_PATH) as f:
+                groups=json.load(f)
+            if group not in groups:
+                raise RuntimeError("Unknown group: "+group+", known groups: "+str(list(groups)))
+            spec=groups[group]["input"]
+            self.rules=spec.get("value_rules",[])
+            self.seed=spec.get("seed",seed)
+            if "shapes" in spec:
+                self.std_shape=list(spec["shapes"].values())[0]
+            elif "seq_len" in spec:
+                self.std_shape=[1,spec["seq_len"]]
 
         if isinstance(model_path,str) and model_path.endswith(".json"):
             config_path=model_path
@@ -43,7 +61,17 @@ class TFLiteWorkload(BaseWorkload):
         if name in samples:
             return np.load(os.path.join(self.base_dir,samples[name])).astype(dtype)
 
-        spec=self.config.get("input_specs",{}).get(name,{})
+        if self.group:
+            rng=np.random.default_rng(self.seed)
+
+        spec=self.config.get("input_specs",{}).get(name)
+        if spec is None:
+            spec={}
+            if dtype!=np.uint8 and dtype!=np.int8:
+                for rule in self.rules:
+                    if rule["match"]=="*" or rule["match"] in name.lower():
+                        spec=rule
+                        break
         is_mask=any(w in name.lower() for w in ("mask","segment","type"))
 
         if dtype==np.float32:
@@ -131,6 +159,8 @@ class TFLiteWorkload(BaseWorkload):
                             if shape[a]<=0:
                                 if a==0:
                                     shape[a]=1
+                                elif self.std_shape and len(self.std_shape)==len(shape):
+                                    shape[a]=self.std_shape[a]
                                 elif len(shape)<4:
                                     shape[a]=128
                                 else:
@@ -239,6 +269,15 @@ class TFLiteWorkload(BaseWorkload):
             "input_dtypes":self.input_dtypes,
             "num_threads":self.num_threads,
         }
+
+    def check_group(self):
+        if self.std_shape is None:
+            return False,"no group with a standard input shape was set"
+
+        bad=[sh for sh in self.input_shapes if sh!=self.std_shape]
+        if bad:
+            return False,"input shapes "+str(bad)+" differ from the "+self.group+" standard "+str(self.std_shape)
+        return True,""
 
     def cleanup(self):
         self.stages=[]
